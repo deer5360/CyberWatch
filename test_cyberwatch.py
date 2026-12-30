@@ -65,7 +65,7 @@ class TestCyberWatch(unittest.TestCase):
             self.assertEqual(logData["totalLogins"], 3);
             self.assertEqual(logData["malformedLogin"], 1);
             self.assertEqual(logData["failed"], {"192.168.1.8": 2});
-            self.assertEqual(logData["sucessful"], {"192.168.1.5": 1});
+            self.assertEqual(logData["successful"], {"192.168.1.5": 1});
             self.assertEqual(logData["uniqueLogins"], ["192.168.1.5", "192.168.1.8"]);
 
     def testAnalyzeThreats(self):
@@ -90,3 +90,43 @@ class TestCyberWatch(unittest.TestCase):
             self.assertEqual(report["CRITICAL"], 1);
             self.assertFalse(report["distributedAttack"]);
             self.assertEqual(report["threatReport"], {"192.168.1.8" : "CRITICAL"});
+
+    def testInvalidIp(self):
+        self.assertFalse(main.invalidIp("192.168.1.8"));
+        self.assertTrue(main.invalidIp("256.168.1.8"));
+        self.assertTrue(main.invalidIp("hello"));
+        self.assertFalse(main.invalidIp("127.0.0.1"));
+        self.assertFalse(main.invalidIp("2001:db8::1"));
+        self.assertTrue(main.invalidIp("192.168.1"));
+        self.assertTrue(main.invalidIp(""));
+
+
+    def testParseSSHLog(self):
+        self.assertEqual(main.parseSSHLog("Dec 29 17:00:01 server sshd[1234]: Failed password for root from 192.168.1.8 port 54321 ssh2"),("17:00:01", "LOGIN_FAILED", "192.168.1.8"));
+
+        self.assertEqual(main.parseSSHLog("Dec 29 17:00:05 server sshd[1235]: Accepted password for admin from 192.168.1.5 port 54322 ssh2"), ("17:00:05", "LOGIN_SUCCESS", "192.168.1.5"));
+
+        self.assertEqual(main.parseSSHLog("17:00:01 LOGIN_FAILED 192.168.1.8"),("17:00:01", "LOGIN_FAILED", "192.168.1.8"));
+
+        self.assertIsNone(main.parseSSHLog("INVALID LOG"));
+        self.assertIsNone(main.parseSSHLog(""));
+
+    def testMixedLogs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            filename = directory + "/security.log";
+
+            with open(filename, "w") as file:
+                file.write("17:00:01 LOGIN_FAILED 192.168.1.8\n");
+                file.write("Dec 29 17:00:02 server sshd[1234]: Failed password for root from 192.168.1.8 port 54321 ssh2\n");
+                file.write("Dec 29 17:00:03 server sshd[1235]: Accepted password for admin from 192.168.1.5 port 54322 ssh2\n");
+                file.write("17:00:04 LOGIN_FAILED 999.168.1.8\n");
+                file.write("INVALID LOG\n");
+
+            logData = main.parseLogs(filename);
+
+            self.assertEqual(logData["totalLogins"], 3);
+            self.assertEqual(logData["malformedLogin"], 2);
+            self.assertEqual(logData["failed"], {"192.168.1.8": 2});
+            self.assertEqual(logData["successful"], {"192.168.1.5": 1});
+            self.assertEqual(logData["uniqueLogins"], ["192.168.1.8", "192.168.1.5"]);
+        

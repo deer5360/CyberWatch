@@ -1,4 +1,5 @@
 import json;
+import ipaddress;
 
 filename = "security.log";
 
@@ -26,8 +27,8 @@ def convertTime(timestamp):
     seconds = timestamp[6:8];
     intHours = int(hours) * 3600
     intMinute = int(minutes) * 60;
-    intseconds = int(seconds);
-    return intHours + intMinute + intseconds;
+    intSeconds = int(seconds);
+    return intHours + intMinute + intSeconds;
 
 def alertLogins(timestamps, alertValues, detectionTime):
     if(len(timestamps) < alertValues):
@@ -55,14 +56,14 @@ def alertMultiIpLogins(timestamps, detectionTime, alertValues):
             count += 1;
     return False;
 
-def detectCompromise(failedTimestamps, sucessfulTimestamps, alertValue):
+def detectCompromise(failedTimestamps, successfulTimestamps, alertValue):
     if(len(failedTimestamps) < alertValue):
         return False;
     for i in range(len(failedTimestamps) - alertValue + 1):
         first = failedTimestamps[i]
         last = failedTimestamps[i + alertValue - 1]
         if(last - first <= 60):
-            for value in sucessfulTimestamps:
+            for value in successfulTimestamps:
                 if(0 < value - last <= 60):
                      return True;
 
@@ -81,7 +82,7 @@ def exportTextReport(report):
         file.write(f"Unique IP addresses: {report['uniqueIps']}\n");
         file.write(f"Security alerts: {report['securityAlerts']}\n");
         file.write(f"Potential account compromises: {report['potentialCompromises']}\n");
-        file.write(f"Failed login percentage: {report['failedPercentage']}%\n");
+        file.write(f"Failed login percentage: {report['failedPercentage']:.2f}%\n");
         file.write(f"Malformed log entries: {report['malformedEntries']}\n");
         file.write(f"Suspicious successful login alerts: {report['suspiciousLogins']}\n");
 
@@ -91,7 +92,7 @@ def exportTextReport(report):
         file.write(f"HIGH: {report['HIGH']}\n");
         file.write(f"CRITICAL: {report['CRITICAL']}\n");
 
-        file.write("===== Distribuited Attack Summary ====\n");
+        file.write("===== Distributed Attack Summary ====\n");
         if(report["distributedAttack"]):
             file.write("Distributed attack detected: Yes\n");
         else:
@@ -119,7 +120,7 @@ def printReport(report):
     print(f"HIGH: {report['HIGH']}");
     print(f"CRITICAL: {report['CRITICAL']}");
 
-    print("===== Distribuited Attack Summary ====");
+    print("===== Distributed Attack Summary ====");
     if(report["distributedAttack"]):
        print("Distributed attack detected: Yes");
     else:
@@ -134,8 +135,8 @@ def parseLogs(filename):
         failed = {};
         malformedLogin = 0;
         failedTimes = {};
-        sucessfulTimes = {};
-        sucessful = {};
+        successfulTimes = {};
+        successful = {};
         totalLogins = 0;
         uniqueLogins = [];
         loginTimes = [];
@@ -143,13 +144,16 @@ def parseLogs(filename):
         for line in file:
             if not line.strip():
                 continue;
-            parts = line.split()
-            if(len(parts) != 3):
+            parts = parseSSHLog(line);
+            if(parts is None):
                 malformedLogin += 1;
                 continue;
-            timestamp = parts[0]
-            event = parts[1]
-            ip = parts[2]
+            timestamp = parts[0];
+            event = parts[1];
+            ip = parts[2];
+            if(invalidIp(ip)):
+                malformedLogin += 1;
+                continue;
 
             if(invalidTimestamp(timestamp)):
                 malformedLogin += 1;
@@ -165,7 +169,6 @@ def parseLogs(filename):
 
             if ip not in uniqueLogins:
                 uniqueLogins.append(ip)
-
             if event == "LOGIN_FAILED":
                 allFailedTimestamps.append((convertTime(timestamp),ip));
                 if ip in failed:
@@ -175,18 +178,18 @@ def parseLogs(filename):
                     failed[ip] = 1
                     failedTimes[ip] = [convertTime(timestamp)];
             else:
-                if ip in sucessful:
-                    sucessful[ip] += 1
-                    sucessfulTimes[ip].append(convertTime(timestamp));
+                if ip in successful:
+                    successful[ip] += 1
+                    successfulTimes[ip].append(convertTime(timestamp));
                 else:
-                    sucessful[ip] = 1
-                    sucessfulTimes[ip] = [convertTime(timestamp)];
+                    successful[ip] = 1
+                    successfulTimes[ip] = [convertTime(timestamp)];
     output = {
     "failed": failed,
     "malformedLogin": malformedLogin,
     "failedTimes": failedTimes,
-    "sucessfulTimes": sucessfulTimes,
-    "sucessful": sucessful,
+    "successfulTimes": successfulTimes,
+    "successful": successful,
     "totalLogins": totalLogins,
     "uniqueLogins": uniqueLogins,
     "loginTimes": loginTimes,
@@ -199,8 +202,8 @@ def analyzeThreats(logData, alertValue):
     failed = logData["failed"];
     malformedLogin = logData["malformedLogin"];
     failedTimes = logData["failedTimes"];
-    sucessfulTimes = logData["sucessfulTimes"];
-    sucessful = logData["sucessful"];
+    successfulTimes = logData["successfulTimes"];
+    successful = logData["successful"];
     totalLogins = logData["totalLogins"];
     uniqueLogins = logData["uniqueLogins"];
     loginTimes = logData["loginTimes"];
@@ -212,7 +215,7 @@ def analyzeThreats(logData, alertValue):
     if(len(failed) > 0):
         mostFailedIp = list(failed.keys())[0];
     compromisedAccounts = 0;
-    threatSecuirty = {};
+    threatSeverity = {};
     low = 0;
     medium = 0;
     high = 0;
@@ -223,20 +226,20 @@ def analyzeThreats(logData, alertValue):
             print(f"[ALERT] Potential brute-force attack from {key} (at least {alertValue} failed attempts within 60 seconds)");
             securityAlerts += 1;
             if(alertLogins(value, 2*alertValue, 60)):
-                threatSecuirty[key] = "HIGH";
+                threatSeverity[key] = "HIGH";
             else:
-                threatSecuirty[key] = "MEDIUM";
-            if key in sucessfulTimes:
-                if(detectCompromise(value, sucessfulTimes[key], alertValue)):
-                    threatSecuirty[key] = "CRITICAL";
+                threatSeverity[key] = "MEDIUM";
+            if key in successfulTimes:
+                if(detectCompromise(value, successfulTimes[key], alertValue)):
+                    threatSeverity[key] = "CRITICAL";
                     print(f"[CRITICAL] Potential account compromise from {key}");
                     compromisedAccounts +=1;
         elif(alertLogins(value, alertValue, 600)):
              print(f"[ALERT] Potential slow brute-force attack from {key} (at least {alertValue} failed attempts within 600 seconds)");
              securityAlerts+= 1;
-             threatSecuirty[key] = "MEDIUM";
+             threatSeverity[key] = "MEDIUM";
         else:
-            threatSecuirty[key] = "LOW";
+            threatSeverity[key] = "LOW";
     
         if(failed[key] > failed[mostFailedIp]):
             mostFailedIp = key;
@@ -249,21 +252,21 @@ def analyzeThreats(logData, alertValue):
         securityAlerts += 1;
 
     susLogin = 0;
-    for key, value in sucessfulTimes.items():
+    for key, value in successfulTimes.items():
         if(alertLogins(value, alertValue, 60)):
             print(f"[ALERT] Suspicious successful login activity from {key}");
             securityAlerts+=1;
             susLogin +=1;
-            if key in threatSecuirty:
-                if(threatSecuirty[key] != "HIGH" and threatSecuirty[key] != "CRITICAL"):
-                   if(threatSecuirty[key] == "LOW"):
-                    threatSecuirty[key] = "MEDIUM";
+            if key in threatSeverity:
+                if(threatSeverity[key] != "HIGH" and threatSeverity[key] != "CRITICAL"):
+                   if(threatSeverity[key] == "LOW"):
+                    threatSeverity[key] = "MEDIUM";
             else:
-                threatSecuirty[key] = "MEDIUM";
+                threatSeverity[key] = "MEDIUM";
 
-    sucessfulLogins = 0;
-    for key,value in sucessful.items():
-        sucessfulLogins += value;
+    successfulLogins = 0;
+    for key,value in successful.items():
+        successfulLogins += value;
 
     if(totalLogins == 0):
         failedPercentage = 0;
@@ -274,7 +277,7 @@ def analyzeThreats(logData, alertValue):
     uniqueIps = len(uniqueLogins);
 
 
-    for key, value in threatSecuirty.items():
+    for key, value in threatSeverity.items():
         if(value == "LOW"):
             low += 1;
         elif(value == "MEDIUM"):
@@ -286,7 +289,7 @@ def analyzeThreats(logData, alertValue):
 
     report = {
         "totalLogins" : totalLogins,
-        "successfulLogins" : sucessfulLogins,
+        "successfulLogins" : successfulLogins,
         "failedLogins" : failedLogins,
         "uniqueIps" : uniqueIps,
         "securityAlerts" : securityAlerts,
@@ -299,25 +302,64 @@ def analyzeThreats(logData, alertValue):
         "HIGH" : high,
         "CRITICAL" : critical,
         "distributedAttack" : distAttack,
-        "threatReport" : threatSecuirty
+        "threatReport" : threatSeverity
     };
 
     return report;
 
+def parseSSHLog(line):
+    newLine = line.split();
+    if(len(newLine) == 3):
+        return (newLine[0], newLine[1], newLine[2]);
+    if(len(newLine) < 6):
+        return None;
+    timestamp = newLine[2];
+    if(newLine[5] == "Accepted"):
+        login = "LOGIN_SUCCESS";
+    elif(newLine[5] == "Failed"):
+        login = "LOGIN_FAILED";
+    else:
+        return None;
+    if("from" in newLine):
+        index = newLine.index("from");
+        if(index + 1 < len(newLine)):
+            ip = newLine[index + 1];
+        else:
+            return None;
+    else:
+        return None;
+    return (timestamp, login, ip);
+
+def invalidIp(ip):
+      try:
+        ipaddress.ip_address(ip);
+        return False;
+      except ValueError:
+        return True;
+
 def main():
-    logData = parseLogs(filename);
+    try:
+        logData = parseLogs(filename);
+    except FileNotFoundError:
+        print("File Not Found");
+        return;
 
 
-    alertValue = int(input("Enter your Alert Value: "));
-
-    while(alertValue <= 0):
-        alertValue = int(input("Enter a positive Alert Value: "));
+    while(True):
+        try:
+            alertValue = int(input("Enter your Alert Value: "));
+            if(alertValue > 0):
+                break;
+            print("Please enter a positive integer.");
+        except ValueError:
+            print("Invalid input. Please enter an integer.");
 
     report = analyzeThreats(logData, alertValue);
 
     printReport(report);
     exportJsonReport(report);
     exportTextReport(report);
+
 
 if __name__ == "__main__":
     main();
